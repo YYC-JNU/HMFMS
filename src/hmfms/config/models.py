@@ -82,9 +82,22 @@ class SoilUnitsConfig(_Strict):
         return value
 
 
+class SoilConversionsConfig(_Strict):
+    """土壤属性的显式换算（ADR-0014）。
+
+    默认全部 ``none``：不做任何换算。启用后退回参数库系数
+    （``soil.ph_conversion.a/b``、``soil.om_to_oc``），并在溯源表记 derived 行。
+    只支持 ``h2o_to_cacl2`` 一个方向：``ph`` 是必需列，反方向请手工换算后写入。
+    """
+
+    ph: Literal["none", "h2o_to_cacl2"] = "none"
+    organic_carbon: Literal["none", "from_organic_matter"] = "none"
+
+
 class SoilInputConfig(_Strict):
     file: Path
     units: SoilUnitsConfig = SoilUnitsConfig()
+    conversions: SoilConversionsConfig = SoilConversionsConfig()
 
 
 class MagnitudeLimit(_Strict):

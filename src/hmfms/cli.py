@@ -8,11 +8,18 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from hmfms.config.elements import LEACHING_LABILE, ElementConfig
+from hmfms.config.elements import (
+    KD_SOURCE_FIXED,
+    KD_SOURCE_PH_OC,
+    LEACHING_LABILE,
+    ElementConfig,
+)
+from hmfms.config.field import SoilProfile
 from hmfms.config.models import OUTPUT_FREQUENCIES
 from hmfms.config.loader import (
     load_element_configs,
@@ -53,6 +60,7 @@ from hmfms.io.outputs import (
 )
 from hmfms.parameters.library import load_library
 from hmfms.parameters.resolver import ParameterRequest, ParameterResolver
+from hmfms.parameters.soil import apply_soil_conversions, organic_carbon, ph_cacl2
 from hmfms.schemes.deposition import DepositionModule
 from hmfms.schemes.fertilization import FertilizationModule
 from hmfms.schemes.harvest import HarvestModule
@@ -120,6 +128,69 @@ HYDROLOGY_PROCESSES: tuple[str, ...] = ("leaching", "runoff", "erosion")
 LEACHING_DOC = "docs/parameters.md §2.3（淋溶、径流与侵蚀）"
 HYDROLOGY_DOC = "docs/parameters.md §2.3（淋溶、径流与侵蚀）"
 EROSION_DOC = "docs/parameters.md §2.3（淋溶、径流与侵蚀）"
+KD_PH_OC_DOC = "docs/parameters.md §2.4（pH 依赖参数）"
+
+# 式 19（Six & Smolders 2014 Model 5）的标定范围：pH_CaCl2 3.0–8.6、151 个观测。
+# 超出只警告（外推），不报错；来源与范围见 PARAMS_SOURCE.md §5.2.1（HARDCODE_AUDIT T18）。
+PH_CACL2_CALIBRATION_RANGE: tuple[float, float] = (3.0, 8.6)
+KD_PH_OC_COEFFICIENTS: tuple[str, ...] = ("a", "b", "c")
+
+
+def _kd_from_ph_oc(
+    element: str, soil: SoilProfile, resolver: ParameterResolver
+) -> float:
+    """式 19：``log10 Kd = a + b·pH_CaCl2 + c·log10(OC%)``（ADR-0013）。
+
+    系数来自参数库 ``kd_ph_oc.{a,b,c}.<元素>``（无默认值）；``pH_CaCl2`` 与
+    ``organic_carbon`` 取自土壤剖面（缺列时按需回落参数库），**不做任何换算**。
+    """
+    coefficients: dict[str, float] = {}
+    for name in KD_PH_OC_COEFFICIENTS:
+        key = f"kd_ph_oc.{name}.{element}"
+        coefficients[name] = resolver.resolve(
+            ParameterRequest(
+                key=key,
+                unit="-",
+                dimension="dimensionless",
+                doc_section=KD_PH_OC_DOC,
+                context=f"元素 {element} 的 pH–OC 回归系数 {name}（式 19）",
+                suggestions=(
+                    f"在参数库中新增键 {key!r}，写明回归出处与适用 pH/OC 范围",
+                    f"若没有 {element} 的回归系数，把 kd_source 改回 fixed，"
+                    f"并在参数库中提供 {kd_key(element)!r}",
+                ),
+            )
+        )
+
+    layer = soil.layers[0]
+    context = f"元素 {element} 的式 19（kd_source: ph_oc）"
+    ph = ph_cacl2(layer, resolver, context=context)
+    oc = organic_carbon(layer, resolver, context=context)
+
+    low, high = PH_CACL2_CALIBRATION_RANGE
+    if not low <= ph <= high:
+        logger.warning(
+            "元素 %s 的式 19 使用 pH_CaCl2=%g，超出回归标定范围 %g–%g，属外推"
+            "（见 PARAMS_SOURCE.md §5.2.1）。",
+            element,
+            ph,
+            low,
+            high,
+        )
+
+    kd = 10.0 ** (
+        coefficients["a"]
+        + coefficients["b"] * ph
+        + coefficients["c"] * math.log10(oc)
+    )
+    resolver.record_derived(
+        key=kd_key(element),
+        value=kd,
+        dimension="partition_coefficient",
+        source="式 19：log10 Kd = a + b·pH_CaCl2 + c·log10(OC%)",
+        note=f"kd_source=ph_oc；pH_CaCl2={ph:g}；organic_carbon={oc:g}%",
+    )
+    return kd
 
 
 def _log_process_caveats(
@@ -184,7 +255,7 @@ def _warn_bcf_ignores_straw(
     if not bcf_elements:
         return
     logger.warning(
-        "元素 %s 使用 bcf 模式，但秸秆表仍按固定浓度处理"
+        "元素 %s 使用 BCF 模式（bcf / bcf_pH），但秸秆表仍按固定浓度处理"
         "（crop.<作物>.<器官>.<元素>）。v1 的 BCF 只覆盖收获表，"
         "若秸秆也必须按土壤含量计算，请改用 concentration 模式并自行换算。",
         ", ".join(bcf_elements),
@@ -244,6 +315,8 @@ def run_from_config(
         model.inputs.soil.units,
         resolver=resolver,
     )
+    # 显式换算（ADR-0014）：只在 inputs.soil.conversions 声明时发生，默认原样返回。
+    soil = apply_soil_conversions(soil, model.inputs.soil.conversions, resolver)
 
     drivers: DailyDriver | None = None
     driver_sources: list[DailyDriver] = []
@@ -363,6 +436,7 @@ def run_from_config(
         for element in transport_elements:
             config = element_configs[element]
             basis = config.kd_basis
+            source = config.kd_source or KD_SOURCE_FIXED
             resolver.record_choice(
                 key=f"kd_basis.{element}",
                 choice=basis,
@@ -373,24 +447,37 @@ def run_from_config(
                     f"runoff={'on' if config.runoff.enabled else 'off'}"
                 ),
             )
-            kd = resolver.resolve(
-                ParameterRequest(
-                    key=kd_key(element),
-                    unit="L/kg",
-                    dimension="partition_coefficient",
-                    doc_section=LEACHING_DOC,
-                    context=(
-                        f"元素 {element} 的溶解态输移分配系数 Kd"
-                        f"（口径 {basis}，见 ADR-0011）"
-                    ),
-                    suggestions=(
-                        f"在参数库中新增键 {kd_key(element)!r}，"
-                        "unit 写 L/kg 并在 applicability 中写明口径",
-                        "若只有可交换态口径的 Kd，改用 kd_basis: labile "
-                        f"并提供 {f_exch_key(element)!r}",
-                    ),
-                )
+            resolver.record_choice(
+                key=f"kd_source.{element}",
+                choice=source,
+                source=str(configured_paths.get(element, "默认配置")),
+                note=(
+                    f"kd_source={source}；"
+                    f"leaching={'on' if config.leaching.enabled else 'off'}；"
+                    f"runoff={'on' if config.runoff.enabled else 'off'}"
+                ),
             )
+            if source == KD_SOURCE_PH_OC:
+                kd = _kd_from_ph_oc(element, soil, resolver)
+            else:
+                kd = resolver.resolve(
+                    ParameterRequest(
+                        key=kd_key(element),
+                        unit="L/kg",
+                        dimension="partition_coefficient",
+                        doc_section=LEACHING_DOC,
+                        context=(
+                            f"元素 {element} 的溶解态输移分配系数 Kd"
+                            f"（口径 {basis}，见 ADR-0011）"
+                        ),
+                        suggestions=(
+                            f"在参数库中新增键 {kd_key(element)!r}，"
+                            "unit 写 L/kg 并在 applicability 中写明口径",
+                            "若只有可交换态口径的 Kd，改用 kd_basis: labile "
+                            f"并提供 {f_exch_key(element)!r}",
+                        ),
+                    )
+                )
             if kd <= 0.0:
                 raise ValueError(
                     f"元素 {element} 的 Kd={kd} L/kg 必须为正。"
@@ -534,6 +621,7 @@ def run_from_config(
                 model.time.start,
                 model.time.end,
                 uptake=element_configs,
+                soil=soil,
             )
             schedules.append(harvest_schedule)
             overrides["harvest"] = HarvestModule(

@@ -27,7 +27,15 @@ class FieldConfig(_Strict):
 
 @dataclass(frozen=True)
 class SoilLayer:
-    """一层土壤。深度已换算为 m，容重为 kg·m⁻³，含量为 mg·kg⁻¹。"""
+    """一层土壤。深度已换算为 m，容重为 kg·m⁻³，含量为 mg·kg⁻¹。
+
+    ``ph`` 是 pH_H2O（水土比 2.5:1 水浸提，式 16 用）；``ph_cacl2`` 是 0.01 mol/L
+    CaCl₂ 浸提值（式 19 用），两者**不可互换**（ADR-0013 §1）。
+
+    ``clay_fraction`` 按**百分数**存储（12.0 表示 12%），名字沿用历史命名；
+    式 16 的 ``log10(Clay%)`` 直接用它。``organic_carbon`` 也按百分数
+    （2.5 表示 2.5%），与 ``organic_matter``（有机质）不是同一个量。
+    """
 
     layer_id: int
     top_m: float
@@ -37,6 +45,9 @@ class SoilLayer:
     organic_matter: float
     clay_fraction: float
     cec: float
+    # 可选列（ADR-0013）：未提供时为 None，用到时才按需回落参数库/报错。
+    ph_cacl2: float | None = None
+    organic_carbon: float | None = None
 
     @property
     def thickness_m(self) -> float:

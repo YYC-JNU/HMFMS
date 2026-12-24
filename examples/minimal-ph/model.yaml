@@ -1,0 +1,49 @@
+name: HMFMS minimal pH-dependent parameters example
+version: "0.4.5"
+
+time:
+  start: "2020-01-01"
+  end: "2020-01-10"
+  timestep: "1D"
+
+elements:
+  - Cd
+
+element_configs:
+  Cd: elements/Cd.yaml
+
+field: field.yaml
+
+inputs:
+  soil:
+    file: soil.csv
+    units:
+      depth: cm
+      bulk_density: kg/m3
+      concentration: mg/kg
+  weather:
+    file: weather.csv
+    date_column: date
+    precipitation_column: precipitation_mm
+    evapotranspiration_column: et_mm
+    units:
+      precipitation: mm/day
+      evapotranspiration: mm/day
+    gap_policy: error
+
+parameters:
+  library: defaults/params.yaml
+
+management:
+  harvest_events:
+    file: management/harvest_events.csv
+    units:
+      yield_rate: kg/ha
+      concentration: mg/kg
+
+output:
+  directory: output
+  interval:
+    - daily
+
+closure_tolerance: 1.0e-8

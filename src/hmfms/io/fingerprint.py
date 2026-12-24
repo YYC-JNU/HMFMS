@@ -78,6 +78,15 @@ def model_material(model: ModelConfig) -> bytes:
                 "evapotranspiration_column",
             ):
                 weather.pop(key, None)
+        # 换算块全为 none = 没有换算（ADR-0014）。全关闭时整块不计入，
+        # 否则 schema 一加默认字段，所有旧配置的指纹都会漂移。
+        soil = inputs.get("soil")
+        if isinstance(soil, dict):
+            conversions = soil.get("conversions")
+            if isinstance(conversions, dict) and all(
+                value == "none" for value in conversions.values()
+            ):
+                soil.pop("conversions", None)
     hydrology = payload.get("hydrology")
     if isinstance(hydrology, dict) and hydrology.get("runoff_fraction") is None:
         payload.pop("hydrology", None)

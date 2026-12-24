@@ -1,0 +1,58 @@
+parameters:
+  # ---- 式 19：log10 Kd = a + b·pH_CaCl2 + c·log10(OC%)（Six & Smolders 2014 Model 5）----
+  # 口径：Kd 是"全量 Cd / 孔隙水 Cd"，L/kg；pH 为 0.01 mol/L CaCl2 浸提值；
+  # OC 按百分数代入。标定范围 pH_CaCl2 3.0–8.6、151 个观测（PARAMS_SOURCE.md §5.2.1）。
+  - key: kd_ph_oc.a.Cd
+    value: -0.94
+    unit: "-"
+    confidence: medium
+    applicability: "Six & Smolders 2014 Model 5；pH_CaCl2 3.0–8.6；全量口径；欧洲农田 151 观测"
+    source: "Six & Smolders 2014, Sci. Total Environ. 485-486:319-328, Table 4 / Eq.(5)（PARAMS_SOURCE.md §5.2.1）"
+  - key: kd_ph_oc.b.Cd
+    value: 0.51
+    unit: "-"
+    confidence: medium
+    applicability: "同上"
+    source: "同上"
+  - key: kd_ph_oc.c.Cd
+    value: 0.79
+    unit: "-"
+    confidence: medium
+    applicability: "同上"
+    source: "同上"
+
+  # ---- 式 16：log10 BCF = α + β·pH + γ·log10(Clay%) + δ·log10(SOC%) + η·log10(CEC) ----
+  # 口径：pH 为水浸提（水土比 2.5:1）；Clay、SOC 按百分数；CEC 为 meq/kg（≡ cmol/kg）。
+  # 来源：J. Hazard. Mater. 2025 Table S5（水稻 Cd；PARAMS_SOURCE.md §13.1）。
+  # 论文里籽粒与秸秆共享 β/γ/δ/η，本库按（作物, 器官, 元素）显式展开（ADR-0013 §3）；
+  # 本算例只用籽粒，故未列秸秆的 5 个键（α_straw = 3.86）。
+  - key: bcf_ph.alpha.rice.grain.Cd
+    value: 3.39
+    unit: "-"
+    confidence: medium
+    applicability: "水稻 Cd，籽粒截距；pH 6.62、Clay 12%、SOC 2.15%、CEC 193 的祁阳稻田（56 田）"
+    source: "J. Hazard. Mater. 2025, 499:140030, Table S5（PARAMS_SOURCE.md §13.1）"
+  - key: bcf_ph.beta.rice.grain.Cd
+    value: -0.36
+    unit: "-"
+    confidence: medium
+    applicability: "同上（pH 斜率；论文中与秸秆共享）"
+    source: "同上"
+  - key: bcf_ph.gamma.rice.grain.Cd
+    value: 0.20
+    unit: "-"
+    confidence: medium
+    applicability: "同上（log10(Clay%) 斜率）"
+    source: "同上"
+  - key: bcf_ph.delta.rice.grain.Cd
+    value: -0.27
+    unit: "-"
+    confidence: low
+    applicability: "同上（log10(SOC%) 斜率；标准差 0.32，较大）"
+    source: "同上"
+  - key: bcf_ph.eta.rice.grain.Cd
+    value: -0.75
+    unit: "-"
+    confidence: low
+    applicability: "同上（log10(CEC) 斜率；标准差 0.32，较大）"
+    source: "同上"

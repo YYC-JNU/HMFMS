@@ -14,12 +14,19 @@ from __future__ import annotations
 
 import csv
 import logging
+import math
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any, Mapping
 
-from hmfms.config.elements import UPTAKE_BCF, UPTAKE_CONCENTRATION, ElementConfig
+from hmfms.config.elements import (
+    UPTAKE_BCF,
+    UPTAKE_BCF_PH,
+    UPTAKE_CONCENTRATION,
+    ElementConfig,
+)
+from hmfms.config.field import SoilProfile
 from hmfms.config.models import (
     FertilizerEventConfig,
     HarvestEventConfig,
@@ -34,6 +41,7 @@ from hmfms.core.events import (
     EVENTS_STRAW,
 )
 from hmfms.parameters.resolver import ParameterRequest, ParameterResolver
+from hmfms.parameters.soil import organic_carbon
 from hmfms.utils.units import mass_per_area_from_rate, to_internal
 
 logger = logging.getLogger(__name__)
@@ -180,7 +188,9 @@ def load_irrigation_events(
 
 HARVEST_DOC = "docs/parameters.md §1–2（作物器官含量）"
 BCF_DOC = "docs/parameters.md §3（作物富集系数区间）"
+BCF_PH_DOC = "docs/parameters.md §2.4（pH 依赖参数）"
 HARVEST_REQUIRED = ("crop_id", "organ", "yield", "removal_fraction")
+BCF_PH_COEFFICIENTS: tuple[str, ...] = ("alpha", "beta", "gamma", "delta", "eta")
 
 
 @dataclass(frozen=True)
@@ -218,6 +228,95 @@ def bcf_key(crop_id: str, organ: str, element: str) -> str:
     return f"bcf.{crop_id}.{organ}.{element}"
 
 
+def bcf_ph_key(coefficient: str, crop_id: str, organ: str, element: str) -> str:
+    """式 16 的回归系数键：``bcf_ph.<系数>.<作物>.<器官>.<元素>``（ADR-0013 §3）。
+
+    五个系数全部按（作物, 器官, 元素）组织；论文里跨器官共享的斜率在库里显式重复，
+    不做隐式回退。元素仍在键末尾，与 ``crop.*`` / ``bcf.*`` 同一约定。
+    """
+    return f"bcf_ph.{coefficient}.{crop_id}.{organ}.{element}"
+
+
+def _bcf_from_soil_ph(
+    *,
+    where: str,
+    crop_id: str,
+    organ: str,
+    element: str,
+    soil: SoilProfile | None,
+    resolver: ParameterResolver,
+) -> float:
+    """式 16：``log10 BCF = α + β·pH + γ·log10(Clay%) + δ·log10(SOC%) + η·log10(CEC)``。
+
+     ``pH`` 是水浸提值（``soil.csv`` 的 ``ph`` 列）；``SOC`` 是 ``organic_carbon``（%），
+    ``Clay`` 是 ``clay``（%，字段名沿用 ``clay_fraction``）。系数无默认值。
+    """
+    if soil is None:
+        raise ValueError(
+            f"{where} 作物 {crop_id!r} 器官 {organ!r} 的 {element} 使用 bcf_pH，"
+            "但装载时没有土壤剖面：式 16 需要 ph、clay、cec 与 organic_carbon。"
+        )
+
+    coefficients: dict[str, float] = {}
+    for name in BCF_PH_COEFFICIENTS:
+        key = bcf_ph_key(name, crop_id, organ, element)
+        coefficients[name] = resolver.resolve(
+            ParameterRequest(
+                key=key,
+                unit="-",
+                dimension="dimensionless",
+                doc_section=BCF_PH_DOC,
+                context=(
+                    f"{where} 作物 {crop_id!r} 器官 {organ!r} 的 {element} "
+                    f"式 16 系数 {name}"
+                ),
+                suggestions=(
+                    f"在参数库中新增键 {key!r}，写明回归出处与适用土壤条件",
+                    "若没有该作物/器官的回归系数，改用 mode: bcf，"
+                    f"并在参数库中提供 {bcf_key(crop_id, organ, element)!r}",
+                ),
+            )
+        )
+
+    layer = soil.layers[0]
+    for label, value in (("clay", layer.clay_fraction), ("cec", layer.cec)):
+        if value <= 0.0:
+            raise ValueError(
+                f"{where} 的式 16 需要 {label} > 0（要取 log10），当前为 {value}；"
+                "请检查 soil.csv 的对应列或参数库条目。"
+            )
+    soc = organic_carbon(
+        layer,
+        resolver,
+        context=(
+            f"{where} 作物 {crop_id!r} 器官 {organ!r} 的 {element} 式 16（bcf_pH）"
+        ),
+    )
+
+    log10_bcf = (
+        coefficients["alpha"]
+        + coefficients["beta"] * layer.ph
+        + coefficients["gamma"] * math.log10(layer.clay_fraction)
+        + coefficients["delta"] * math.log10(soc)
+        + coefficients["eta"] * math.log10(layer.cec)
+    )
+    bcf = 10.0 ** log10_bcf
+    resolver.record_derived(
+        key=bcf_key(crop_id, organ, element),
+        value=bcf,
+        dimension="dimensionless",
+        source=(
+            "式 16：log10 BCF = α + β·pH + γ·log10(Clay%) "
+            "+ δ·log10(SOC%) + η·log10(CEC)"
+        ),
+        note=(
+            f"bcf_pH；pH={layer.ph:g}；Clay={layer.clay_fraction:g}%；"
+            f"SOC={soc:g}%；CEC={layer.cec:g}"
+        ),
+    )
+    return bcf
+
+
 def _harvest_uptake_value(
     *,
     where: str,
@@ -229,10 +328,27 @@ def _harvest_uptake_value(
     bcf_override: float | None,
     spec: HarvestEventConfig,
     resolver: ParameterResolver,
+    soil: SoilProfile | None,
 ) -> tuple[float | None, float | None]:
     """按模式解析一个元素的器官参数，并拒绝"用错列"的覆盖值。"""
     concentration_column = f"{element}_mg_kg_override"
     bcf_column = f"{element}_bcf_override"
+
+    if mode == UPTAKE_BCF_PH:
+        if concentration_override is not None or bcf_override is not None:
+            raise ValueError(
+                f"{where} 元素 {element} 当前是 bcf_pH 模式：BCF 由式 16 从土壤属性"
+                "算出（ADR-0013 §5），不接受 *_mg_kg_override / *_bcf_override 覆盖列；"
+                "若要给实测 BCF，请把该元素改回 bcf 模式。"
+            )
+        return None, _bcf_from_soil_ph(
+            where=where,
+            crop_id=crop_id,
+            organ=organ,
+            element=element,
+            soil=soil,
+            resolver=resolver,
+        )
 
     if mode == UPTAKE_BCF:
         if concentration_override is not None:
@@ -298,6 +414,7 @@ def load_harvest_events(
     start: date,
     end: date,
     uptake: Mapping[str, ElementConfig] | None = None,
+    soil: SoilProfile | None = None,
 ) -> HarvestSchedule:
     if not path.is_file():
         raise FileNotFoundError(f"收获事件表不存在：{path}")
@@ -392,6 +509,7 @@ def load_harvest_events(
                 ),
                 spec=spec,
                 resolver=resolver,
+                soil=soil,
             )
             if concentration_value is not None:
                 concentration[element] = concentration_value

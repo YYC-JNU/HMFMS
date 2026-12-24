@@ -1,0 +1,8 @@
+field_id: minimal_ph_field_001
+area_ha: 1.0
+location:
+  latitude: 26.58
+  longitude: 111.85
+notes: |
+  示例田块，用于验证 pH 依赖参数（式 19 的 Kd、式 16 的 bcf_pH）。
+  土壤属性借用参数来源中的量级，但本算例是刻意构造的，不是任何田块的预测值。

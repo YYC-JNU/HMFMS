@@ -1,0 +1,11 @@
+element: Cd
+
+# 式 19：Kd 由 ph_cacl2 与 organic_carbon 算出（ADR-0013）
+leaching:
+  enabled: true
+  kd_basis: total
+  kd_source: ph_oc
+
+# 式 16：BCF 由 ph、clay、organic_carbon、cec 算出（ADR-0013）
+crop_uptake:
+  mode: bcf_pH

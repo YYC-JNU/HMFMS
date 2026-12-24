@@ -25,6 +25,8 @@ TIER_EVENT = 1
 TIER_LOCAL = 2
 TIER_SELECTED = 3
 TIER_LITERATURE = 4
+# 由已解析的量算出来的派生参数（如式 19 的 Kd、式 16 的 BCF，ADR-0013）。
+TIER_DERIVED = 5
 
 TIER_CONFIG = TIER_LOCAL
 TIER_LABEL_CONFIG = "local-config"
@@ -35,6 +37,7 @@ TIER_LABELS: Mapping[int, str] = {
     TIER_LOCAL: "local-measured",
     TIER_SELECTED: "library-selected",
     TIER_LITERATURE: "literature-default",
+    TIER_DERIVED: "derived",
 }
 
 INTERNAL_UNITS: Mapping[str, str] = {
@@ -160,6 +163,36 @@ class ParameterResolver:
                 source=source,
                 confidence="high",
                 note=note or choice,
+            )
+        )
+
+    def record_derived(
+        self,
+        *,
+        key: str,
+        value: float,
+        dimension: str,
+        source: str,
+        note: str = "",
+        confidence: str = "medium",
+    ) -> None:
+        """记录一个**由已解析量算出来的参数**（式 19 的 Kd、式 16 的 BCF）。
+
+        它既不是配置输入也不是库条目，所以 `tier` 记为 ``derived``（5）：
+        `value` 是算出来的数，`source` 写公式，`note` 写代入的输入，
+        第三方可以照着手算复核（ADR-0013 §4）。
+        """
+        self._records.append(
+            Provenance(
+                key=key,
+                value=value,
+                internal_unit=INTERNAL_UNITS[dimension],
+                dimension=dimension,
+                tier=TIER_DERIVED,
+                tier_label=TIER_LABELS[TIER_DERIVED],
+                source=source,
+                confidence=confidence,
+                note=note,
             )
         )
 

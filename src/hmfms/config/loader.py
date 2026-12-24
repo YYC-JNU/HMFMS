@@ -32,6 +32,10 @@ REQUIRED_SOIL_COLUMNS: tuple[str, ...] = (
     "cec",
 )
 
+# 可选列（ADR-0013）：只有启用 kd_source: ph_oc 或 crop_uptake.mode: bcf_pH 时才需要。
+# 表头里没有这两列是允许的；单元格为空也允许——真正用到时再按需解析/报错。
+OPTIONAL_SOIL_COLUMNS: tuple[str, ...] = ("ph_cacl2", "organic_carbon")
+
 
 def _read_yaml(path: Path) -> dict:
     if not path.is_file():
@@ -152,6 +156,39 @@ def _soil_value(
     )
 
 
+def _optional_soil_value(
+    where: str,
+    row: dict[str, str],
+    column: str,
+    *,
+    resolver: ParameterResolver | None,
+) -> float | None:
+    """可选土壤列：只在单元格非空时解析并登记溯源；空单元格返回 ``None``。
+
+    这里**不**回落参数库——否则每个 `soil.csv` 都会因为库里没有
+    `soil.ph_cacl2` / `soil.organic_carbon` 而报错。真正用到这两个量时
+    （`kd_source: ph_oc` / `crop_uptake.mode: bcf_pH`）才由
+    ``hmfms.parameters.soil`` 按需解析，未启用时不污染溯源表。
+    """
+    text = (row.get(column) or "").strip()
+    if not text:
+        return None
+    local = _num(where, row, column)
+    if resolver is None:
+        return to_internal(local, "-", "dimensionless")
+    return resolver.resolve(
+        ParameterRequest(
+            key=f"soil.{column}",
+            unit="-",
+            dimension="dimensionless",
+            local=local,
+            local_source=_display_source(where),
+            doc_section=SOIL_DOC,
+            context=f"{where} 列 {column!r}",
+        )
+    )
+
+
 def load_soil_profile(
     path: Path,
     elements: tuple[str, ...],
@@ -166,13 +203,31 @@ def load_soil_profile(
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"{path} 是空文件")
+        header_fields = set(reader.fieldnames)
         expected = set(REQUIRED_SOIL_COLUMNS) | {initial_column(e) for e in elements}
-        missing = sorted(expected - set(reader.fieldnames))
+        missing = sorted(expected - header_fields)
         if missing:
             raise ValueError(
                 f"{path} 缺少必需列 {missing}；实际列为 {list(reader.fieldnames)}"
             )
+        # B4：多余列不静默忽略（与 pydantic extra="forbid" 同一策略）。
+        allowed = expected | set(OPTIONAL_SOIL_COLUMNS)
+        unknown = sorted(header_fields - allowed)
+        if unknown:
+            raise ValueError(
+                f"{path} 含未知列 {unknown}；允许的列为 {sorted(allowed)}。"
+                "拼错的列名会静默失效，因此直接报错。"
+            )
         for line_no, row in enumerate(reader, start=2):
+            # 列数多于表头时 DictReader 把多出的字段放进 None 键；
+            # 少于表头时缺失字段的值为 None。两者都会让数据错位，必须挡住。
+            if None in row:
+                raise ValueError(
+                    f"{path}:{line_no} 的列数多于表头（多出 {len(row[None])} 个字段）；"
+                    "常见原因是文件末尾缺换行、两行拼成了一行。"
+                )
+            if any(value is None for value in row.values()):
+                raise ValueError(f"{path}:{line_no} 的列数少于表头")
             raw_rows.append((line_no, row))
 
     if not raw_rows:
@@ -206,6 +261,15 @@ def load_soil_profile(
         bottom_m = to_internal(_num(where, row, "bottom"), units.depth, "thickness")
         if bottom_m <= top_m:
             raise ValueError(f"{where} 层底 {bottom_m} m 不高于层顶 {top_m} m")
+
+        optional = {
+            column: (
+                _optional_soil_value(where, row, column, resolver=resolver)
+                if column in header_fields
+                else None
+            )
+            for column in OPTIONAL_SOIL_COLUMNS
+        }
 
         layers.append(
             SoilLayer(
@@ -257,6 +321,8 @@ def load_soil_profile(
                     key="soil.cec",
                     resolver=resolver,
                 ),
+                ph_cacl2=optional["ph_cacl2"],
+                organic_carbon=optional["organic_carbon"],
             )
         )
 

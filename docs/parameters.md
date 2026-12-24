@@ -41,6 +41,10 @@
 | `irr.<水源>.Pb` | 灌溉水 Pb 浓度 | 缺乏可核验的区域调查值 |
 | `kd.<元素>` | 土壤-水分配系数（L·kg⁻¹） | 三种口径（labile / 全量 / 全固相）相差两个数量级，给默认值等于替用户选口径（ADR-0011）；淋溶与径流共用 |
 | `f_exch.<元素>` | 可交换态占全量比例（BCR F1） | 仅在 `kd_basis: labile` 时需要；与 DTPA 提取比例不是同一口径 |
+| `soil.ph_cacl2` | 0.01 mol/L CaCl₂ 浸提的 pH（式 19 用） | 只在 `kd_source: ph_oc` 时需要；与水浸提 pH 差 0.5–1.0，**不可换算**（ADR-0013 §1） |
+| `soil.organic_carbon` | 土壤有机碳 SOC（**百分数**，2.5 表示 2.5%） | 只在 `ph_oc` / `bcf_pH` 时需要；`organic_matter` 是有机质，相差约 1.724 倍，代码不换算 |
+| `kd_ph_oc.a.<元素>` / `kd_ph_oc.b.<元素>` / `kd_ph_oc.c.<元素>` | 式 19 的三个回归系数 | 目前只有 Cd 有文献值（§2.4）；其它元素需自备来源，缺失即报错 |
+| `bcf_ph.{alpha,beta,gamma,delta,eta}.<作物>.<器官>.<元素>` | 式 16 的五个回归系数 | 目前只有水稻 Cd 有文献值（§2.4）；按（作物, 器官, 元素）显式给，不做回退 |
 | `hydrology.runoff_fraction` | 地表径流占降水盈余的比例（0–1） | 中国农田径流系数随地形、土壤、降雨强度可差一个量级，没有可引用的默认值（ADR-0012） |
 | `erosion.rate` | 土壤侵蚀速率（t·ha⁻¹·a⁻¹） | 区域间差两个数量级：稻田取南方红壤 1–6，套用黄土高原 68–126 会放大约 20–100 倍 |
 | `erosion.er.<元素>` | 侵蚀富集比 ER | Cd 无中国实测值；3.98 是 Cr/Cu/Pb/Ni 通用值，不得声称是 Cd 实测（`PARAMS_SOURCE.md` §5.4） |
@@ -63,7 +67,7 @@ element_configs:
 # elements/Cd.yaml
 element: Cd
 crop_uptake:
-  mode: bcf                     # concentration | bcf，二选一
+  mode: bcf                     # concentration | bcf | bcf_pH，三选一
   basis: total                  # v1 只支持 total；available 会报错
 ```
 
@@ -173,6 +177,83 @@ parameters:
 - 侵蚀不依赖气象；只有 `leaching` / `runoff` 需要 `inputs.weather`。
 - 蒸散列整列缺失时按 0 处理并警告；降水缺日按 `gap_policy` 报错或插值。
 
+### 2.4 pH 依赖参数（式 19 的 Kd、式 16 的 `bcf_pH`）
+
+默认关闭。开启后 Kd / BCF 不再是手填常数，而是由土壤属性算出（ADR-0013）。
+
+**新增两列（`soil.csv`，可选）**
+
+| 列 | 含义 | 写法 |
+|---|---|---|
+| `ph_cacl2` | 0.01 mol/L CaCl₂ 浸提的 pH（式 19 用） | `5.5` |
+| `organic_carbon` | SOC（式 19、式 16 用） | **百分数**，`2.5` 表示 2.5% |
+
+`ph` 列解释为 pH_H2O（水土比 2.5:1，式 16 用）。这两列也可在参数库给
+`soil.ph_cacl2` / `soil.organic_carbon`；都没有就报错，**不做任何换算**（除非显式开启下一节的 `conversions`）。
+
+**显式换算（`inputs.soil.conversions`，默认 `none`；ADR-0014 / T19）**
+
+```yaml
+inputs:
+  soil:
+    file: soil.csv
+    conversions:
+      ph: h2o_to_cacl2                    # 用 pH_H2O = a·pH_CaCl2 + b 反解；需下方两系数
+      organic_carbon: from_organic_matter # OC = k·OM；需下方 k
+```
+
+| 系数键 | 含义 | 取值要求 | 可用来源（详见 `PARAMS_SOURCE.md` §15） |
+|---|---|---|---|
+| `soil.ph_conversion.a` / `.b` | `pH_H2O = a·pH_CaCl2 + b` | `a > 0` | 候选（互相冲突，按土壤/盐分选，见 `PARAMS_SOURCE.md` §15.1）：① 李朝英 2021：**0.986 / 1.018**（21 个人工林土，pH 4–9，`F`）；② 王嫒华 2014（0 g/kg）：**1.1635 / −0.4646**（4 类农田土合并，`F`）；③ 王嫒华 2014（6.9 g/kg）：**1.0861 / −0.4197**（积盐农田）；④ **1 / 0.54**（`pH_CaCl2=pH_H2O−0.54`，Mi 2025 转引，`A`） |
+| `soil.om_to_oc` | `OC = k·OM`（OC/OM 比值） | `0 < k ≤ 1` | 刘虎 2023：0.665（万荣农田，`F`）；或 1/1.724=0.580（国家监测实践）；综述中位 1/1.9=0.526（Pribyl 2010） |
+
+- 启用换算时 `soil.csv` 的 `ph_cacl2` / `organic_carbon` 必须为空或缺列；两者都写会报错（不静默覆盖）。
+- 换算结果记 `derived` 行（note 写代入的 pH、OM 与系数）；只做线性近似，
+  **ΔpH 随 pH 与可溶盐变化**，选系数必须写明适用土类/区域。
+- 只支持 `h2o_to_cacl2`；反方向请手工换算后写入 `ph` 列。
+- 关闭时（默认）整块不计入配置指纹，旧配置的指纹不变。
+
+**元素配置**
+
+```yaml
+# elements/Cd.yaml
+element: Cd
+leaching:
+  enabled: true
+  kd_basis: total          # ph_oc 只能配 total
+  kd_source: ph_oc         # fixed（默认）| ph_oc
+runoff:
+  enabled: true
+  kd_basis: total
+  kd_source: ph_oc         # 与 leaching 必须一致
+crop_uptake:
+  mode: bcf_pH             # concentration | bcf | bcf_pH
+```
+
+**参数库键（无默认值）**
+
+| 键 | 公式 | 现有文献系数 |
+|---|---|---|
+| `kd_ph_oc.a.<元素>` / `.b.<元素>` / `.c.<元素>` | `log10 Kd = a + b·pH_CaCl2 + c·log10(OC%)` | Cd：−0.94 / 0.51 / 0.79（`PARAMS_SOURCE.md` §5.2.1，Model 5） |
+| `bcf_ph.alpha.<作物>.<器官>.<元素>` | `α`（截距） | 水稻 Cd：3.39（籽粒）/ 3.86（秸秆） |
+| `bcf_ph.beta.<作物>.<器官>.<元素>` | `β`（pH） | −0.36 |
+| `bcf_ph.gamma.<作物>.<器官>.<元素>` | `γ`（log10 Clay%） | 0.20 |
+| `bcf_ph.delta.<作物>.<器官>.<元素>` | `δ`（log10 SOC%） | −0.27 |
+| `bcf_ph.eta.<作物>.<器官>.<元素>` | `η`（log10 CEC） | −0.75 |
+
+来源：`PARAMS_SOURCE.md` §13.1（J. Hazard. Mater. 2025 Table S5）。
+
+要点：
+
+- 五个 BCF 系数全部按（作物, 器官, 元素）给；论文里跨器官共享的斜率在库里显式重复，
+  不做"找不到就退到元素级"的回退。
+- 目前只有 Cd（式 19）与水稻 Cd（式 16）有文献系数；其它元素/作物需自备来源，否则装载期报错。
+- `ph_cacl2` 超出 3.0–8.6 时只**警告**（外推），不报错。
+- `bcf_pH` 模式下不接受 `*_mg_kg_override` / `*_bcf_override` 覆盖列；有实测 BCF 请改用 `mode: bcf`。
+- 溯源表用 tier `5 / derived` 记录算出来的 `kd.<元素>` 与 `bcf.<作物>.<器官>.<元素>`，
+  `note` 写代入的 `pH_CaCl2 / pH / Clay / SOC / CEC`。
+- 完整算例见 `examples/minimal-ph/`。
+
 ## 3. Cd 与 Pb 的量级参考
 
 用于判断自己的输入是否在合理范围内（换算为日均通量）：
@@ -209,6 +290,8 @@ parameters:
    `labile` 指可交换态含量 / 孔隙水浓度。两者可差 10–100 倍，换用前先看 `applicability`。
    `f_exch` 是 BCR F1 可交换态比例，与 DTPA 提取比例不可互换（见 `PARAMS_SOURCE.md` §5.5）。
    淋溶与径流共用同一个 Kd，两个过程不能各写一个口径。
+6. **pH 依赖参数的两个 pH**：式 19 要 `ph_cacl2`（CaCl₂ 浸提），式 16 要 `ph`（水浸提）；
+   `organic_carbon`（SOC）也不是 `organic_matter`（有机质）。两对都不可互换（ADR-0013 §1）。
 
 ## 5. 占位模式（仅用于结构演示）
 

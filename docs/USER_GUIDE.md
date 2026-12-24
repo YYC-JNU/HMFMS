@@ -4,9 +4,9 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档版本 | 1.3 |
-| 对应软件版本 | `0.4.1-alpha`（PEP 440: `0.4.1a1`） |
-| 发布类型 | 补丁：多层剖面的装载期守卫（行为变更；无参数与输出列变更） |
+| 文档版本 | 1.4 |
+| 对应软件版本 | `0.4.5-alpha`（PEP 440: `0.4.5a1`） |
+| 发布类型 | 功能新增：pH 依赖参数（式 19 的 Kd、式 16 的 `bcf_pH`）、`soil.csv` 两个可选列与列校验、土壤属性显式换算（pH_H2O→pH_CaCl2、OM→OC） |
 | 输出契约版本 | `schema_version = 5` |
 | 适用读者 | 使用 HMFMS 做农田重金属质量平衡研究的科研人员与研究生 |
 | 文档范围 | 安装、配置、输入、运行、输出、观测对比、演示、排错 |
@@ -116,7 +116,7 @@ HMFMS 是一个**配置驱动、质量守恒、过程可插拔**的农田重金�
 
 ## 1.6 版本与兼容性
 
-- 当前版本 `0.4.1-alpha`，输出 `schema_version = 5`（新增五列水量诊断）。
+- 当前版本 `0.4.5-alpha`，输出 `schema_version = 5`（新增五列水量诊断）。
 - 相邻版本之间，**输出列只增不删、不改名**；需要变更时提升 `schema_version`。
 - 配置文件对未知字段**直接报错**，不静默忽略。
 - 具体版本差异见附录 H。
@@ -180,7 +180,7 @@ python -m hmfms demo --no-validate
 
 预期：
 
-- 测试全部通过（本版本为 325 个）；
+- 测试全部通过（本版本为 371 个）；
 - `demo` 运行 3653 天，Cd 年增量约 `0.0048 mg·kg⁻¹·a⁻¹`；
 - 输出目录出现 `daily.csv`、`monthly.csv`、`annual.csv`、`resolved_parameters.csv`。
 
@@ -194,7 +194,7 @@ pip install -e ".[dev]"          # 在仓库内升级
 pip uninstall hmfms              # 卸载
 ```
 
-正式研究请固定到某个 tag（例如 `v0.4.1-alpha`），并在论文/报告中记录版本与配置指纹。
+正式研究请固定到某个 tag（例如 `v0.4.5-alpha`），并在论文/报告中记录版本与配置指纹。
 
 ## 2.6 获取帮助
 
@@ -267,6 +267,16 @@ python -m hmfms run examples/minimal-water/model.yaml
 `examples/minimal-water` 只启用淋溶、径流（溶解态）与侵蚀（颗粒态），并输出五列水量诊断。
 它用于验证 `schema_version = 5` 的水量列与三个通量列，README 里给了逐日手算过程。
 其中的 `kd`、`runoff_fraction` 与 ER 都明确标注为**示例假设**，不是文献默认值。
+
+pH 依赖参数的配套算例：
+
+```bash
+python -m hmfms run examples/minimal-ph/model.yaml
+```
+
+`examples/minimal-ph` 用 `ph_cacl2 = 5.5`、`organic_carbon = 2.5%` 演示式 19 的 Kd（151.14 L/kg）
+与式 16 的 `bcf_pH`（0.3566）。系数取自文献（`PARAMS_SOURCE.md` §5.2.1 / §13.1），
+土壤与气象是**示例构造**；README 里给出逐日手算与溯源表里该看哪几行。
 
 ## 3.4 三个最该先看的输出
 
@@ -562,6 +572,29 @@ HMFMS 的配置分为四层，各管一件事：
 | `units.depth` | 字符串 | 否 | `cm` | `cm` / `m` |
 | `units.bulk_density` | 字符串 | 否 | `kg/m3` | `kg/m3` / `g/cm3` |
 | `units.concentration` | 字符串 | 否 | `mg/kg` | `mg/kg` / `ug/kg` / `g/kg` |
+| `conversions.ph` | 字符串 | 否 | `none` | `none` / `h2o_to_cacl2` |
+| `conversions.organic_carbon` | 字符串 | 否 | `none` | `none` / `from_organic_matter` |
+
+**可选换算**（ADR-0014，默认关闭；系数必须自己提供）
+
+```yaml
+inputs:
+  soil:
+    file: soil.csv
+    conversions:
+      ph: h2o_to_cacl2                    # 用 pH_H2O = a·pH_CaCl2 + b 反解 pH_CaCl2
+      organic_carbon: from_organic_matter # OC = k · OM
+```
+
+| 参数库键 | 含义 | 取值要求 |
+|---|---|---|
+| `soil.ph_conversion.a` / `soil.ph_conversion.b` | `pH_H2O = a·pH_CaCl2 + b`（反解 `pH_CaCl2=(pH−b)/a`） | `a > 0` |
+| `soil.om_to_oc` | 有机碳/有机质比值 `k`（`OC = k·OM`） | `0 < k ≤ 1`（写 0.665，不是 1.504） |
+
+- 启用换算时，`soil.csv` 的 `ph_cacl2` / `organic_carbon` 必须为空或缺列；两者都有会报错。
+- 换算只做**线性**近似；候选系数与适用条件见 `docs/PARAMS_SOURCE.md` §15，
+  溯源表会以 tier `5 / derived` 记录代入的输入与系数。
+- 反方向（CaCl2 → H2O）未实现：若只有 CaCl₂ 的 pH，请按同一方程手工换算后写入 `ph` 列。
 
 ### 6.2.4 `inputs.deposition`（可选）
 
@@ -670,15 +703,28 @@ layer_id,top,bottom,bulk_density,ph,organic_matter,clay,cec,initial_Cd,initial_P
 | `layer_id` | 土层编号 | — | 整数，唯一 |
 | `top` / `bottom` | 层顶 / 层底 | cm 或 m | `bottom > top`；层间不得重叠 |
 | `bulk_density` | 容重 | kg·m⁻³ 或 g·cm⁻³ | 必须 > 0 |
-| `ph` | pH | 无量纲 | 固定 BCF 不使用；预留给未来 `bcf_pH` |
-| `organic_matter` | 有机质 | 无量纲（通常 %） | 同上 |
-| `clay` | 黏粒 | 无量纲（通常 %） | 同上 |
-| `cec` | 阳离子交换量 | 无量纲（cmol·kg⁻¹ / meq·kg⁻¹） | 同上 |
+| `ph` | pH（**水浸提**，水土比 2.5:1） | 无量纲 | 式 16 `bcf_pH` 用；不参与固定 BCF / 固定 Kd |
+| `organic_matter` | 有机质 | 无量纲（通常 %） | 记录用；**不是** `organic_carbon` |
+| `clay` | 黏粒 | 无量纲（按**百分数**，12.0 表示 12%） | 式 16 用（`log10(Clay%)`） |
+| `cec` | 阳离子交换量 | 无量纲（cmol·kg⁻¹ / meq·kg⁻¹） | 式 16 用（`log10(CEC)`） |
 | `initial_<元素>` | 初始土壤总含量 | mg·kg⁻¹ | 每种元素一列，必需 |
+| `ph_cacl2` | pH（0.01 mol/L CaCl₂ 浸提） | 无量纲 | **可选**；式 19 用（0.4.5 起） |
+| `organic_carbon` | 土壤有机碳 SOC | 无量纲（按**百分数**，2.5 表示 2.5%） | **可选**；式 19 与式 16 用（0.4.5 起） |
 
 **空单元格回落规则**：`ph`、`organic_matter`、`clay`、`cec`、`bulk_density` 为空时，
 会按参数链回落到参数库的 `soil.<属性>`；`initial_<元素>` 为空时回落到
 `soil.initial.<元素>`，两者都没有则报错。
+
+**可选两列的行为**（ADR-0013）：
+
+- `ph_cacl2` / `organic_carbon` 只在启用 `kd_source: ph_oc` 或 `crop_uptake.mode: bcf_pH`
+  时才会被用到；不用时留空或缺列都行，**不产生溯源行**。
+- 用到时为空 → 回落参数库 `soil.ph_cacl2` / `soil.organic_carbon` → 仍没有就报错。
+- **不做任何换算**：不会把 `ph` 换算成 `ph_cacl2`，也不会把 `organic_matter` 换算成
+  `organic_carbon`（两者相差约 1.724 倍）。
+
+**列校验（0.4.5 起）**：出现未知列、或某行的列数多于/少于表头（常见于文件末尾缺换行、
+两行拼成一行），装载期直接报错并指出 `soil.csv:行号`。
 
 > **v1 只支持单层。** `soil.csv` 若写了多于一行土层，装载期直接报错（0.4.1 起）：
 > 0.4.0 及以前不报错，但过程通量会按层重复计算、闭合检查又发现不了。
@@ -691,14 +737,16 @@ layer_id,top,bottom,bulk_density,ph,organic_matter,clay,cec,initial_Cd,initial_P
 ```yaml
 element: Cd
 crop_uptake:
-  mode: concentration      # concentration | bcf
+  mode: concentration      # concentration | bcf | bcf_pH，三选一
   basis: total             # v1 只支持 total
 leaching:
   enabled: false           # 启用淋溶需要 inputs.weather（见 6.6.3）
   kd_basis: total          # total | labile，启用时必须显式声明
+  kd_source: fixed         # fixed（默认）| ph_oc；ph_oc 只能配 total
 runoff:
   enabled: false           # 溶解态径流：需要 weather + hydrology.runoff_fraction
   kd_basis: total          # 必须与 leaching.kd_basis 一致
+  kd_source: fixed         # 必须与 leaching.kd_source 一致
 erosion:
   enabled: false           # 颗粒态侵蚀：需要 erosion.rate 与 erosion.er.<元素>
 diagnostics:
@@ -709,12 +757,14 @@ diagnostics:
 | 键 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
 | `element` | 字符串 | 是 | — | 必须与 `element_configs` 的键一致 |
-| `crop_uptake.mode` | 字符串 | 否 | `concentration` | `concentration` / `bcf` |
+| `crop_uptake.mode` | 字符串 | 否 | `concentration` | `concentration` / `bcf` / `bcf_pH` |
 | `crop_uptake.basis` | 字符串 | 否 | `total` | 只接受 `total`；`available` 报错 |
-| `leaching.enabled` | 布尔 | 否 | `false` | 开启后需要参数库 `kd.<元素>` 与 `inputs.weather` |
+| `leaching.enabled` | 布尔 | 否 | `false` | 开启后需要参数库 `kd.<元素>`（`fixed`）或 `kd_ph_oc.*`（`ph_oc`）与 `inputs.weather` |
 | `leaching.kd_basis` | 字符串 | 否 | `total` | `total` / `labile`；`enabled: false` 时写 `labile` 会报错 |
+| `leaching.kd_source` | 字符串 | 否 | `fixed` | `fixed`（读 `kd.<元素>`）/ `ph_oc`（式 19，需 `ph_cacl2`、`organic_carbon`） |
 | `runoff.enabled` | 布尔 | 否 | `false` | 溶解态径流；需要 `inputs.weather` 与 `hydrology.runoff_fraction` |
 | `runoff.kd_basis` | 字符串 | 否 | `total` | 必须与 `leaching.kd_basis` 一致（Kd 是元素属性） |
+| `runoff.kd_source` | 字符串 | 否 | `fixed` | 必须与 `leaching.kd_source` 一致 |
 | `erosion.enabled` | 布尔 | 否 | `false` | 颗粒态侵蚀；需要参数库 `erosion.rate` 与 `erosion.er.<元素>` |
 | `diagnostics.runoff_disabled_severity` | 字符串 | 否 | `normal` | `normal` / `strong` |
 | `diagnostics.runoff_disabled_note` | 字符串 | 否 | 空 | 日志中的补充说明 |
@@ -725,12 +775,16 @@ diagnostics:
 - `basis: available` 会报错并指向未实现说明。
 - BCF 模式需要参数库中的 `bcf.<作物>.<器官>.<元素>`，或收获事件行 `<元素>_bcf_override`。
 - 在 BCF 模式下使用 `<元素>_mg_kg_override` 会报错；反之亦然。
+- `bcf_pH` 模式不需要 `bcf.*`，而要参数库的 `bcf_ph.{alpha,beta,gamma,delta,eta}.<作物>.<器官>.<元素>`
+  （目前只有水稻 Cd，见 `docs/parameters.md` §2.4）；它不接受两个覆盖列，若要给实测 BCF 请改用 `bcf` 模式。
 - 元素配置只影响收获表；秸秆表始终使用 `crop.<作物>.<器官>.<元素>` 固定浓度。
 - **Kd 口径必须与数值一致**：`total` 对应"全量含量 / 孔隙水浓度"的 Kd，
   `labile` 对应"可交换态 / 孔隙水浓度"，并额外要求 `f_exch.<元素>`（比例，不是百分数）。
   两者相差 10–100 倍，给错口径不会报错但结果会差一个量级以上——见 `docs/parameters.md` §4 第 5 条。
+- **`kd_source: ph_oc`** 只能与 `kd_basis: total` 同用（式 19 是全量口径回归）；
+  `enabled: false` 时写 `ph_oc` 会报错；`leaching` 与 `runoff` 的 `kd_source` 不一致也会报错。
 - **径流与侵蚀不能相加**：`runoff` 只记溶解态，颗粒态记在 `erosion`；同一元素的两个过程
-  共用同一个 `kd_basis`，不一致会在装载期报错。
+  共用同一个 `kd_basis`（与 `kd_source`），不一致会在装载期报错。
 
 ## 6.6 沉降：CSV 与 NetCDF
 
@@ -1055,6 +1109,8 @@ output:
 | 示例 | 用途 | 特点 |
 |---|---|---|
 | `examples/minimal` | 最小纵切 | 10 天，Cd + Pb，含沉降/施肥/灌溉/收获/秸秆 |
+| `examples/minimal-water` | 水文过程 | 10 天，淋溶 + 溶解态径流 + 颗粒态侵蚀 + 水量列 |
+| `examples/minimal-ph` | pH 依赖参数 | 10 天，式 19 的 Kd（`ph_oc`）+ 式 16 的 `bcf_pH` |
 | `examples/paddy-10y` | 十年演示 | 2015–2024，日/月/年输出，含元素配置与观测对比 |
 
 最小 `model.yaml` 骨架：
@@ -1977,7 +2033,7 @@ v1 不支持，`basis: available` 会直接报错。有效态只作诊断，不�
 
 一份可复核的运行报告至少包含：
 
-- [ ] 软件版本与 tag（如 `v0.4.1-alpha`）；
+- [ ] 软件版本与 tag（如 `v0.4.5-alpha`）；
 - [ ] `schema_version` 与配置指纹；
 - [ ] 模拟时间范围、元素、土层；
 - [ ] 输入数据来源与单位；
@@ -2003,8 +2059,8 @@ v1 不支持，`basis: available` 会直接报错。有效态只作诊断，不�
 
 当前没有正式期刊论文。建议引用软件本身：
 
-> HMFMS — Heavy Metal Flux Model in Soil, version 0.4.1-alpha,
-> https://github.com/YYC-JNU/HMFMS (tag: v0.4.1-alpha).
+> HMFMS — Heavy Metal Flux Model in Soil, version 0.4.5-alpha,
+> https://github.com/YYC-JNU/HMFMS (tag: v0.4.5-alpha).
 
 方法描述可引用模型采用的公开文献与参数来源（见 `docs/parameters.md`），
 并在方法中写明：单田块、0–20 cm、日步长、关闭水文过程、结果为累积上限。
@@ -2274,7 +2330,7 @@ HMFMS/
 │  ├─ parameters/            参数库与五级解析
 │  ├─ schemes/               通量模块
 │  └─ utils/units.py         单位白名单与换算
-├─ tests/                    325 个测试
+├─ tests/                    371 个测试
 ├─ examples/
 │  ├─ minimal/               10 天最小算例
 │  └─ paddy-10y/             十年稻田演示
@@ -2308,6 +2364,7 @@ python -m hmfms validate examples/paddy-10y/validation.yaml
 | 0.3.0-alpha | 新增气象输入与淋溶（Kd 口径显式声明）；输出列契约不变 | 290 | 4 |
 | 0.4.0-alpha | 新增溶解态径流、颗粒态侵蚀与五列水量诊断；Kd 改为元素级键；新增 `minimal-water` 算例 | 322 | 5 |
 | 0.4.1-alpha | 补丁：`soil.csv` 多于一层在装载期报错（此前会静默把面通量复制到每层）；无参数与输出列变更 | 325 | 5 |
+| 0.4.5-alpha | 新增 pH 依赖参数：式 19 的 Kd（`kd_source: ph_oc`）与式 16 的 `bcf_pH`；`soil.csv` 增两列可选列并启用列校验；新增 `inputs.soil.conversions` 显式换算；新增 `minimal-ph` 算例 | 371 | 5 |
 
 ## H.2 从 0.1 迁移到 0.2
 
@@ -2339,8 +2396,24 @@ python -m hmfms validate examples/paddy-10y/validation.yaml
   请把剖面合并为一行（耕作层，如 0–20 cm）。报错文本会给出文件与行号。
 - 数值行为不变：十年演示与 `minimal-water` 的数值与指纹均与 0.4.0-alpha 相同。
 
+## H.2.3 从 0.4.1 迁移到 0.4.5
+
+- **无需改动配置**：`model.yaml`、元素配置与全部输出列不变，`schema_version` 仍为 5；
+  未启用新开关时数值与 0.4.1-alpha 完全相同。
+- `soil.csv` 新增**可选**列 `ph_cacl2`（CaCl₂ 浸提 pH）与 `organic_carbon`（SOC，%）；
+  只有开启 `leaching.kd_source: ph_oc` 或 `crop_uptake.mode: bcf_pH` 时才需要。
+- 新增两个开关：`leaching.kd_source` / `runoff.kd_source`（默认 `fixed`）与
+  `crop_uptake.mode: bcf_pH`（与 `concentration` / `bcf` 三选一）。
+- 参数库新增键 `kd_ph_oc.{a,b,c}.<元素>` 与
+  `bcf_ph.{alpha,beta,gamma,delta,eta}.<作物>.<器官>.<元素>`，均**无默认值**。
+- `soil.csv` 的列校验变严：出现未知列，或某行列数多于/少于表头，现在直接报错。
+- 新增 `inputs.soil.conversions`（默认 `none`）：`ph: h2o_to_cacl2`（用 `soil.ph_conversion.a/b`）
+  与 `organic_carbon: from_organic_matter`（用 `soil.om_to_oc`）；不写则行为不变，且不计入指纹。
+- 溯源表新增 tier `5 / derived`（算出来的 Kd、BCF 与换算后的 pH_CaCl2 / OC）与 choice 行
+  `kd_source.<元素>`、`soil.ph_conversion`、`soil.organic_carbon_conversion`。
+
 ## H.3 兼容承诺与边界
 
 - 输出列只增不删、不改名；变更时提升 `schema_version`。
 - 配置对未知字段报错；升级后若报 `extra_forbidden`，说明使用了已删除/拼错的键。
-- `0.4.1-alpha` 仍是 pre-release；正式研究请固定 tag，并在报告中写版本与指纹。
+- `0.4.5-alpha` 仍是 pre-release；正式研究请固定 tag，并在报告中写版本与指纹。

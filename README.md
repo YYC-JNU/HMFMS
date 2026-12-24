@@ -2,24 +2,28 @@
 
 [![tests](https://github.com/YYC-JNU/HMFMS/actions/workflows/tests.yml/badge.svg)](https://github.com/YYC-JNU/HMFMS/actions/workflows/tests.yml)
 
-> ## ⚠️ 状态：0.4.1-alpha — 水文过程已部分落地，仍是研究原型
+> ## ⚠️ 状态：0.4.5-alpha — 水文过程已部分落地，仍是研究原型
 >
-> **0.4.1-alpha 新增**：多层剖面的装载期守卫——`soil.csv` 写了多于一行土层时
-> 现在直接报错（0.4.0 及以前会静默把同一份通量施加到每个土层，闭合检查发现不了）。
-> 无参数变更、无输出列变更，`schema_version` 仍为 5。
+> **0.4.5-alpha 新增**：**pH 依赖参数**——Kd 的 pH–OC 回归（`leaching/runoff.kd_source: ph_oc`，式 19）
+> 与 `crop_uptake.mode: bcf_pH`（式 16）；`soil.csv` 新增可选列 `ph_cacl2` / `organic_carbon` 并启用列校验；
+> `inputs.soil.conversions` 可显式换算 pH 与有机质/有机碳；新增 `minimal-ph` 示例。
+> 系数与换算常数**都不随仓库发布**，需由用户提供并注明来源。`schema_version` 仍为 5。
+> **0.4.1-alpha**：`soil.csv` 多于一层在装载期报错（0.4.0 及以前会静默复制到每层）。
 > **0.4.0-alpha**：溶解态径流、颗粒态侵蚀、逐日水量诊断列，`schema_version=5`；
 > 淋溶与简化水量平衡自 0.3 起可用（0.3 未单独发布）。
-> 325 个测试通过。发布出来是为了尽早获得反馈，而不是提供一个可以直接用于
+> 371 个测试通过。发布出来是为了尽早获得反馈，而不是提供一个可以直接用于
 > 科研结论的成品。请在使用前读完这段。
 >
 > **已经能做的**：从配置与输入数据出发，逐日推演单块田 0–20 cm 耕层土壤 Cd / Pb 的总量；
 > 输出日/月/年三张频率表、分过程通量、累积收支、质量闭合误差与参数溯源；
-> 作物吸收可用固定浓度或 BCF；沉降可读 CSV 或 NetCDF；另带一个独立的观测对比命令、
-> 一个十年稻田演示场景与一个水文过程最小算例。
+> 作物吸收可用固定浓度、BCF 或 pH 依赖的 `bcf_pH`；淋溶与溶解态径流可用固定 Kd 或 pH–OC 回归；
+> 沉降可读 CSV 或 NetCDF；另带一个独立的观测对比命令、一个十年稻田演示场景
+> 与三个最小算例（`minimal` / `minimal-water` / `minimal-ph`）。
 >
 > **还不能做的**：风蚀与挥发仍返回零通量；径流只记**溶解态**，颗粒态记在 `erosion` 列，
-> 两者不能相加；侵蚀速率按年值均匀摊分，不能解释单次暴雨。
-> 径流比例、侵蚀速率与富集比**没有默认值**，必须由用户提供并说明来源。
+> 两者不能相加；侵蚀速率按年值均匀摊分，不能解释单次暴雨；**pH 与有机碳在模拟期内不随时间变化**
+> （Kd/BCF 是装载期算出的常数）。
+> 径流比例、侵蚀速率、富集比、Kd/BCF 及其回归/换算系数**都没有默认值**，必须由用户提供并说明来源。
 >
 > **还会变的**：配置字段、输出列名、内部 API 都可能在不通知的情况下调整。
 > 如果你要用它，建议固定到某个 tag。
@@ -375,6 +379,20 @@ water_percolation_mm_d
 `date` 列的取值随频率变化（`YYYY-MM-DD` / `YYYY-MM` / `YYYY`），列名不变。
 另有 `resolved_parameters.csv`（参数溯源）与 validate 的三件产物。
 
+### 从 0.4.1 升级
+
+- **无需改动配置**：`model.yaml`、元素配置与全部输出列不变，`schema_version` 仍为 5；
+  未启用新开关时数值与指纹与 0.4.1-alpha 完全相同。
+- `soil.csv` 新增**可选**列 `ph_cacl2`（0.01 mol/L CaCl₂ 浸提 pH，式 19 用）与
+  `organic_carbon`（SOC，**百分数**，式 19/16 用）；`ph` 列明确为水浸提 pH（式 16 用）。
+- 新开关：`leaching.kd_source` / `runoff.kd_source`（默认 `fixed`，`ph_oc` 时需
+  `kd_ph_oc.{a,b,c}.<元素>`）；`crop_uptake.mode: bcf_pH`（三选一互斥，需
+  `bcf_ph.{alpha,beta,gamma,delta,eta}.<作物>.<器官>.<元素>`）；
+  `inputs.soil.conversions`（默认 `none`，显式换算 `ph: h2o_to_cacl2` / `organic_carbon: from_organic_matter`）。
+- **列校验变严**：`soil.csv` 出现未知列、或某行列数多于/少于表头，现在直接报错。
+- 溯源表新增 tier `5 / derived`（算出来的 Kd、BCF、换算值）与 choice 行
+  `kd_source.<元素>`、`soil.ph_conversion`、`soil.organic_carbon_conversion`。
+
 ### 从 0.4.0 升级
 
 - **无需改动配置**：所有字段与输出列不变，`schema_version` 仍为 5。
@@ -402,9 +420,10 @@ water_percolation_mm_d
 pytest
 ```
 
-325 个测试，覆盖单位换算、质量守恒（零输入 / 单一过程 / 综合输入输出）、
+371 个测试，覆盖单位换算、质量守恒（零输入 / 单一过程 / 综合输入输出）、
 事件处理、参数解析链、错误信息、输出契约、BCF 模式、NetCDF 适配、观测对比、十年演示，
-以及淋溶/径流/侵蚀的公式、参数缺失、口径一致性与水量对账。
+淋溶/径流/侵蚀的公式、参数缺失、口径一致性与水量对账，以及 pH 依赖参数（式 19 / `bcf_pH`）、
+`soil.csv` 列校验与属性显式换算（`minimal-ph` 示例的手算对账）。
 
 ## 反馈
 
@@ -418,13 +437,18 @@ pytest
 3. 径流只记**溶解态**；颗粒态记在 `erosion` 列，两列不可相加。
 4. 侵蚀速率按年值均匀摊到每日，不能解释单次暴雨事件。
 5. 水量分配是集总比例，不含土壤储水、优先流与降雨强度。
-6. `runoff_fraction`、`erosion.rate`、`erosion.er.<元素>` 都没有默认值，
+6. `runoff_fraction`、`erosion.rate`、`erosion.er.<元素>`、`kd.<元素>`、`bcf.*`，以及式 19 / 式 16 的
+   回归系数与属性换算系数（`soil.ph_conversion.a/b`、`soil.om_to_oc`）都**没有默认值**，
    必须由用户提供并说明来源。
 7. 未区分重金属化学形态与有效态动态；`basis: available` 会被拒绝。
-8. 作物吸收发生在收获日，不模拟生育期内动态；BCF 模式只作用于收获表。
+8. 作物吸收发生在收获日，不模拟生育期内动态；BCF 与 `bcf_pH` 只作用于收获表。
 9. NetCDF 适配器要求一维坐标、三个配置维度、日尺度时间轴；掩码值直接报错。
 10. 观测对比只做误差记账，不替使用者判断结果是否可接受。
 11. 不使用 Fortran，首版为纯 Python 原型，性能不是当前优化目标。
+12. **pH 与有机碳在模拟期内不随时间变化**：Kd / BCF 是装载期算出的常数；pH 动态（酸化）
+    与石灰管理尚未实现（`docs/PARAMS_SOURCE.md` §17 已备料）。
+13. `inputs.soil.conversions` 只做线性换算（`h2o_to_cacl2` 与 `OM→OC`），系数须自备；
+    ΔpH 随 pH 与可溶盐变化，选系数必须写明适用条件（`docs/PARAMS_SOURCE.md` §15）。
 
 ## 许可
 

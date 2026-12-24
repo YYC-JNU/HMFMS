@@ -32,6 +32,24 @@ CHUNK_SIZE = 1 << 20
 TEXT_SUFFIXES = frozenset({".yaml", ".yml", ".csv", ".txt", ".json", ".md"})
 
 
+def _normalize_paths(value: object) -> object:
+    """把 ``Path`` 统一成 POSIX 字符串（``/`` 分隔）。
+
+    ``model_dump`` 会把 ``Path`` 转成当前系统的字符串：Windows 是
+    ``elements\\Cd.yaml``、Linux 是 ``elements/Cd.yaml``；若直接参与哈希，
+    同一份配置在两地的指纹会不同（2026-12-24 CI 上发现）。统一用
+    ``as_posix()``，让"换机器指纹不变"真正成立（ADR-0013 / T18 的
+    `minimal-ph` 指纹在 Windows 与 Linux 上曾不一致）。
+    """
+    if isinstance(value, Path):
+        return value.as_posix()
+    if isinstance(value, dict):
+        return {key: _normalize_paths(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_paths(item) for item in value]
+    return value
+
+
 def _display_name(path: Path, base: Path) -> str:
     """优先用相对路径，使指纹不随项目所在目录变化。"""
     try:
@@ -48,7 +66,7 @@ def model_material(model: ModelConfig) -> bytes:
     `units` / `gap_policy` / `magnitude_check` 仍然计入指纹。
     沉降数值本身由 :func:`deposition_material` 承担。
     """
-    payload = model.model_dump(mode="json")
+    payload = _normalize_paths(model.model_dump(mode="python"))
     inputs = payload.get("inputs")
     if isinstance(inputs, dict):
         deposition = inputs.get("deposition")
@@ -91,7 +109,11 @@ def model_material(model: ModelConfig) -> bytes:
     if isinstance(hydrology, dict) and hydrology.get("runoff_fraction") is None:
         payload.pop("hydrology", None)
     return json.dumps(
-        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        payload,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
     ).encode("utf-8")
 
 

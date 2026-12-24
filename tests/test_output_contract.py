@@ -19,8 +19,10 @@ import pytest
 import yaml
 
 from hmfms.cli import run_from_config
+from hmfms.config.loader import load_model_config
 from hmfms.core.errors import ParameterSourceError
 from hmfms.core.registry import PROCESS_NAMES
+from hmfms.io.fingerprint import model_material
 from hmfms.io.outputs import SCHEMA_VERSION, output_columns
 
 PLACEHOLDER_SUFFIX = "_PLACEHOLDER"
@@ -249,6 +251,23 @@ def test_fingerprint_ignores_line_ending_style(tmp_path: Path) -> None:
     second = run_from_config(second_config)
 
     assert first.config_fingerprint == second.config_fingerprint
+
+
+def test_fingerprint_material_uses_posix_paths() -> None:
+    """Path 必须归一成 POSIX：否则 Windows(``\\``) 与 Linux(``/``) 的指纹不同。
+
+    2026-12-24 的 CI 在 Linux 上暴露了这一点（`minimal-ph` 指纹不一致）。
+    """
+    example = (
+        Path(__file__).resolve().parent.parent
+        / "examples"
+        / "minimal-ph"
+        / "model.yaml"
+    )
+    material = model_material(load_model_config(example))
+
+    assert b"\\" not in material
+    assert b"elements/Cd.yaml" in material
 
 
 def test_annual_rows_split_by_calendar_year(tmp_path: Path) -> None:

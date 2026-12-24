@@ -2,8 +2,10 @@
 
 [![tests](https://github.com/YYC-JNU/HMFMS/actions/workflows/tests.yml/badge.svg)](https://github.com/YYC-JNU/HMFMS/actions/workflows/tests.yml)
 
-> ## ⚠️ 状态：0.4.5-alpha — 水文过程已部分落地，仍是研究原型
+> ## ⚠️ 状态：0.4.6-alpha — 水文过程已部分落地，仍是研究原型
 >
+> **0.4.6-alpha 修复**：配置指纹的跨平台差异（`Path` 统一 POSIX 分隔符；0.4.5-alpha 在 Linux CI 上
+> 指纹不一致）。**0.4.5-alpha 已被本版取代**；指纹值以本版为准（见 `docs/USER_GUIDE.md` §8.7）。
 > **0.4.5-alpha 新增**：**pH 依赖参数**——Kd 的 pH–OC 回归（`leaching/runoff.kd_source: ph_oc`，式 19）
 > 与 `crop_uptake.mode: bcf_pH`（式 16）；`soil.csv` 新增可选列 `ph_cacl2` / `organic_carbon` 并启用列校验；
 > `inputs.soil.conversions` 可显式换算 pH 与有机质/有机碳；新增 `minimal-ph` 示例。
@@ -11,7 +13,7 @@
 > **0.4.1-alpha**：`soil.csv` 多于一层在装载期报错（0.4.0 及以前会静默复制到每层）。
 > **0.4.0-alpha**：溶解态径流、颗粒态侵蚀、逐日水量诊断列，`schema_version=5`；
 > 淋溶与简化水量平衡自 0.3 起可用（0.3 未单独发布）。
-> 371 个测试通过。发布出来是为了尽早获得反馈，而不是提供一个可以直接用于
+> 372 个测试通过。发布出来是为了尽早获得反馈，而不是提供一个可以直接用于
 > 科研结论的成品。请在使用前读完这段。
 >
 > **已经能做的**：从配置与输入数据出发，逐日推演单块田 0–20 cm 耕层土壤 Cd / Pb 的总量；
@@ -392,6 +394,10 @@ water_percolation_mm_d
 - **列校验变严**：`soil.csv` 出现未知列、或某行列数多于/少于表头，现在直接报错。
 - 溯源表新增 tier `5 / derived`（算出来的 Kd、BCF、换算值）与 choice 行
   `kd_source.<元素>`、`soil.ph_conversion`、`soil.organic_carbon_conversion`。
+- **配置指纹口径修正（0.4.6）**：`Path` 统一按 POSIX（`/`）参与哈希，同一配置在 Windows 与 Linux
+  得到同一指纹；因此与 0.4.1 及更早版本在 Windows 上记录的指纹值不同（数值与结果不变）。
+  本版基线：demo `45a69c8ab99f9c62`、`minimal` `7d989eba446b5a02`、
+  `minimal-water` `316e859447b3a1c3`、`minimal-ph` `bad5acbbeb557348`。
 
 ### 从 0.4.0 升级
 
@@ -420,7 +426,7 @@ water_percolation_mm_d
 pytest
 ```
 
-371 个测试，覆盖单位换算、质量守恒（零输入 / 单一过程 / 综合输入输出）、
+372 个测试，覆盖单位换算、质量守恒（零输入 / 单一过程 / 综合输入输出）、
 事件处理、参数解析链、错误信息、输出契约、BCF 模式、NetCDF 适配、观测对比、十年演示，
 淋溶/径流/侵蚀的公式、参数缺失、口径一致性与水量对账，以及 pH 依赖参数（式 19 / `bcf_pH`）、
 `soil.csv` 列校验与属性显式换算（`minimal-ph` 示例的手算对账）。

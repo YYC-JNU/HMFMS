@@ -22,7 +22,7 @@ python -m hmfms run examples/minimal-ph/model.yaml
 Cd: 期末储量 {1: 90.80537351831805} mg/m2；累积输入 0 mg/m2；累积输出 0.194626 mg/m2；闭合误差 -1.12e-14 mg/m2
 ```
 
-首行元信息：`# schema_version=5 fingerprint=bf37589383bc173b frequency=daily`
+首行元信息：`# schema_version=5 fingerprint=bad5acbbeb557348 frequency=daily`
 
 ---
 

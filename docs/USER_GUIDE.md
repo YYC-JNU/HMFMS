@@ -5,8 +5,8 @@
 | 项 | 内容 |
 |---|---|
 | 文档版本 | 1.4 |
-| 对应软件版本 | `0.4.5-alpha`（PEP 440: `0.4.5a1`） |
-| 发布类型 | 功能新增：pH 依赖参数（式 19 的 Kd、式 16 的 `bcf_pH`）、`soil.csv` 两个可选列与列校验、土壤属性显式换算（pH_H2O→pH_CaCl2、OM→OC） |
+| 对应软件版本 | `0.4.6-alpha`（PEP 440: `0.4.6a1`） |
+| 发布类型 | 功能新增：pH 依赖参数（式 19 的 Kd、式 16 的 `bcf_pH`）、`soil.csv` 两个可选列与列校验、土壤属性显式换算（pH_H2O→pH_CaCl2、OM→OC）；并修复配置指纹的跨平台差异 |
 | 输出契约版本 | `schema_version = 5` |
 | 适用读者 | 使用 HMFMS 做农田重金属质量平衡研究的科研人员与研究生 |
 | 文档范围 | 安装、配置、输入、运行、输出、观测对比、演示、排错 |
@@ -116,7 +116,7 @@ HMFMS 是一个**配置驱动、质量守恒、过程可插拔**的农田重金�
 
 ## 1.6 版本与兼容性
 
-- 当前版本 `0.4.5-alpha`，输出 `schema_version = 5`（新增五列水量诊断）。
+- 当前版本 `0.4.6-alpha`，输出 `schema_version = 5`（新增五列水量诊断）。
 - 相邻版本之间，**输出列只增不删、不改名**；需要变更时提升 `schema_version`。
 - 配置文件对未知字段**直接报错**，不静默忽略。
 - 具体版本差异见附录 H。
@@ -180,7 +180,7 @@ python -m hmfms demo --no-validate
 
 预期：
 
-- 测试全部通过（本版本为 371 个）；
+- 测试全部通过（本版本为 372 个）；
 - `demo` 运行 3653 天，Cd 年增量约 `0.0048 mg·kg⁻¹·a⁻¹`；
 - 输出目录出现 `daily.csv`、`monthly.csv`、`annual.csv`、`resolved_parameters.csv`。
 
@@ -194,7 +194,7 @@ pip install -e ".[dev]"          # 在仓库内升级
 pip uninstall hmfms              # 卸载
 ```
 
-正式研究请固定到某个 tag（例如 `v0.4.5-alpha`），并在论文/报告中记录版本与配置指纹。
+正式研究请固定到某个 tag（例如 `v0.4.6-alpha`），并在论文/报告中记录版本与配置指纹。
 
 ## 2.6 获取帮助
 
@@ -1395,7 +1395,7 @@ FluxImbalanceError: 2021-10-05 元素 Cd 土层 1
 每张表首行与 `resolved_parameters.csv` 都带 16 位指纹：
 
 ```text
-# schema_version=5 fingerprint=a6122a95154c1a48 frequency=daily
+# schema_version=5 fingerprint=7d989eba446b5a02 frequency=daily
 ```
 
 指纹按**有效输入**计算：
@@ -2033,7 +2033,7 @@ v1 不支持，`basis: available` 会直接报错。有效态只作诊断，不�
 
 一份可复核的运行报告至少包含：
 
-- [ ] 软件版本与 tag（如 `v0.4.5-alpha`）；
+- [ ] 软件版本与 tag（如 `v0.4.6-alpha`）；
 - [ ] `schema_version` 与配置指纹；
 - [ ] 模拟时间范围、元素、土层；
 - [ ] 输入数据来源与单位；
@@ -2059,8 +2059,8 @@ v1 不支持，`basis: available` 会直接报错。有效态只作诊断，不�
 
 当前没有正式期刊论文。建议引用软件本身：
 
-> HMFMS — Heavy Metal Flux Model in Soil, version 0.4.5-alpha,
-> https://github.com/YYC-JNU/HMFMS (tag: v0.4.5-alpha).
+> HMFMS — Heavy Metal Flux Model in Soil, version 0.4.6-alpha,
+> https://github.com/YYC-JNU/HMFMS (tag: v0.4.6-alpha).
 
 方法描述可引用模型采用的公开文献与参数来源（见 `docs/parameters.md`），
 并在方法中写明：单田块、0–20 cm、日步长、关闭水文过程、结果为累积上限。
@@ -2330,7 +2330,7 @@ HMFMS/
 │  ├─ parameters/            参数库与五级解析
 │  ├─ schemes/               通量模块
 │  └─ utils/units.py         单位白名单与换算
-├─ tests/                    371 个测试
+├─ tests/                    372 个测试
 ├─ examples/
 │  ├─ minimal/               10 天最小算例
 │  └─ paddy-10y/             十年稻田演示
@@ -2365,6 +2365,7 @@ python -m hmfms validate examples/paddy-10y/validation.yaml
 | 0.4.0-alpha | 新增溶解态径流、颗粒态侵蚀与五列水量诊断；Kd 改为元素级键；新增 `minimal-water` 算例 | 322 | 5 |
 | 0.4.1-alpha | 补丁：`soil.csv` 多于一层在装载期报错（此前会静默把面通量复制到每层）；无参数与输出列变更 | 325 | 5 |
 | 0.4.5-alpha | 新增 pH 依赖参数：式 19 的 Kd（`kd_source: ph_oc`）与式 16 的 `bcf_pH`；`soil.csv` 增两列可选列并启用列校验；新增 `inputs.soil.conversions` 显式换算；新增 `minimal-ph` 算例 | 371 | 5 |
+| 0.4.6-alpha | 修复配置指纹的跨平台差异（`Path` 统一为 POSIX 分隔符；0.4.5-alpha 在 Linux CI 上指纹不一致）；数值行为同 0.4.5-alpha | 372 | 5 |
 
 ## H.2 从 0.1 迁移到 0.2
 
@@ -2396,7 +2397,7 @@ python -m hmfms validate examples/paddy-10y/validation.yaml
   请把剖面合并为一行（耕作层，如 0–20 cm）。报错文本会给出文件与行号。
 - 数值行为不变：十年演示与 `minimal-water` 的数值与指纹均与 0.4.0-alpha 相同。
 
-## H.2.3 从 0.4.1 迁移到 0.4.5
+## H.2.3 从 0.4.1 迁移到 0.4.5/0.4.6
 
 - **无需改动配置**：`model.yaml`、元素配置与全部输出列不变，`schema_version` 仍为 5；
   未启用新开关时数值与 0.4.1-alpha 完全相同。
@@ -2411,9 +2412,12 @@ python -m hmfms validate examples/paddy-10y/validation.yaml
   与 `organic_carbon: from_organic_matter`（用 `soil.om_to_oc`）；不写则行为不变，且不计入指纹。
 - 溯源表新增 tier `5 / derived`（算出来的 Kd、BCF 与换算后的 pH_CaCl2 / OC）与 choice 行
   `kd_source.<元素>`、`soil.ph_conversion`、`soil.organic_carbon_conversion`。
+- **配置指纹口径修正（0.4.6）**：配置里的 `Path` 统一按 POSIX 分隔符（`/`）参与哈希，
+  使同一配置在 Windows 与 Linux 上得到**同一指纹**。因此 0.4.5 及更早版本在 Windows 上记录的
+  指纹值与 0.4.6 起不同（数值与结果不变）——请以 0.4.6-alpha 之后记录的指纹为准。
 
 ## H.3 兼容承诺与边界
 
 - 输出列只增不删、不改名；变更时提升 `schema_version`。
 - 配置对未知字段报错；升级后若报 `extra_forbidden`，说明使用了已删除/拼错的键。
-- `0.4.5-alpha` 仍是 pre-release；正式研究请固定 tag，并在报告中写版本与指纹。
+- `0.4.6-alpha` 仍是 pre-release；正式研究请固定 tag，并在报告中写版本与指纹。

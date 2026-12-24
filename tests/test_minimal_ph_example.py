@@ -51,7 +51,7 @@ def test_example_writes_schema_5_with_ten_days(tmp_path: Path) -> None:
     meta, rows = read_daily(result.output_path)
 
     assert "schema_version=5" in meta
-    assert "fingerprint=bf37589383bc173b" in meta
+    assert "fingerprint=bad5acbbeb557348" in meta
     assert len(rows) == 10
     assert rows[0]["date"] == "2020-01-01"
     assert rows[-1]["date"] == "2020-01-10"

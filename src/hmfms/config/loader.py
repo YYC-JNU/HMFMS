@@ -178,6 +178,21 @@ def load_soil_profile(
     if not raw_rows:
         raise ValueError(f"{path} 中没有任何土层")
 
+    # T17 / C1 前置守卫：当前版本只支持单层剖面。所有面通量模块都对每层
+    # 复制同一通量（输入按层数放大、输出逐层重复扣减），而闭合检查仍会通过，
+    # 所以必须在装载期直接报错，不能等到数值出来才发现（ADR-0008）。
+    # 多层与垂向迁移见 BACKLOG 的 C1（需新 ADR）；届时本守卫随 C1 一并移除。
+    if len(raw_rows) > 1:
+        second_line = raw_rows[1][0]
+        raise ValueError(
+            f"{path}:{second_line} 出现第 2 个土层（共 {len(raw_rows)} 个）："
+            "当前版本只支持单层剖面。"
+            "沉降、施肥、灌溉、收获、秸秆、淋溶、径流、侵蚀等面通量模块会把同一个"
+            "通量施加到每个土层——输入按层数放大、输出逐层重复扣减，而闭合检查"
+            "仍会通过，结果不可用。多层与垂向迁移见 BACKLOG 的 C1；"
+            "在此之前请把 soil.csv 合并为一行，只保留耕作层。"
+        )
+
     layers: list[SoilLayer] = []
     initial: dict[str, dict[int, float]] = {element: {} for element in elements}
 
